@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+<meta name="referrer" content="no-referrer">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cement Silo Go / No-Go</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{
+  --bg:#efeee9; --panel:#fbfaf7; --ink:#1f1f1c; --muted:#62615b; --line:#d9d7cf;
+  --accent:#c24d09; --steel:#2f5d7c; --steel-soft:#dde8f0;
+  --good:#2e7d4f; --good-soft:#dcefe3; --bad:#b3261e; --bad-soft:#f6dcd9; --warn:#8f5b00; --warn-soft:#f7ebcf;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#161614; --panel:#201f1d; --ink:#ecebe6; --muted:#a3a199; --line:#36352f;
+  --accent:#ff7a2e; --steel:#7fb0d3; --steel-soft:#1d2a33;
+  --good:#5fc28a; --good-soft:#18291f; --bad:#ff8a80; --bad-soft:#3a1c1a; --warn:#e8b44c; --warn-soft:#33290f; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#161614; --panel:#201f1d; --ink:#ecebe6; --muted:#a3a199; --line:#36352f;
+  --accent:#ff7a2e; --steel:#7fb0d3; --steel-soft:#1d2a33;
+  --good:#5fc28a; --good-soft:#18291f; --bad:#ff8a80; --bad-soft:#3a1c1a; --warn:#e8b44c; --warn-soft:#33290f; color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:calc(env(safe-area-inset-top,0px) + 90px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--f-body);
+  padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+a{color:var(--steel)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+header{padding:18px 16px 8px;max-width:1180px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.back{font-size:13.5px;text-decoration:none;display:inline-flex;align-items:center;min-height:32px}
+.env{font:600 11px/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 8px;border-radius:4px;border:1px solid var(--warn);color:var(--warn)}
+.env.prod{border-color:var(--good);color:var(--good)}
+h1{font-size:26px;line-height:1.15;margin:10px 0 6px;font-weight:700}
+header p{margin:0;color:var(--muted);max-width:760px}
+
+.kpis{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px)}
+.kpis-inner{max-width:1180px;margin:0 auto;padding:10px 16px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-width:0}
+.kpi .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .v{font:600 20px/1.2 var(--f-mono);margin-top:3px;white-space:nowrap}
+.kpi .s{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi.go{border-color:var(--good);background:var(--good-soft)}
+.kpi.nogo{border-color:var(--bad);background:var(--bad-soft)}
+.pos{color:var(--good)} .neg{color:var(--bad)}
+
+main{max-width:1180px;margin:0 auto;padding:14px 16px 60px;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:18px;align-items:start}
+.verdict{grid-column:1/-1;border-radius:12px;padding:14px 16px;border:2px solid var(--line);background:var(--panel)}
+.verdict.good{border-color:var(--good);background:var(--good-soft)}
+.verdict.bad{border-color:var(--bad);background:var(--bad-soft)}
+.verdict .call{font:700 22px/1.1 var(--f-mono);letter-spacing:.04em}
+.verdict.good .call{color:var(--good)} .verdict.bad .call{color:var(--bad)}
+.verdict p{margin:6px 0 0;max-width:900px}
+.verdict .note{font-size:13.5px;color:var(--muted)}
+
+aside{display:flex;flex-direction:column;gap:10px;min-width:0}
+aside h2{margin:4px 0 0;font-size:17px}
+.hint{font-size:12.5px;color:var(--muted);margin:0}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:8px 12px;font:500 13.5px var(--f-body);cursor:pointer;min-height:36px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+summary{cursor:pointer;padding:11px 14px;font-weight:600;list-style:none;display:flex;justify-content:space-between;align-items:center;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font:600 16px var(--f-mono);color:var(--muted)}
+details[open] summary::after{content:"–"}
+.fields{padding:0 14px 12px;display:flex;flex-direction:column;gap:8px}
+.f{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;align-items:center}
+.f label{font-size:13.5px;line-height:1.25}
+.f .u{display:block;font-size:11.5px;color:var(--muted)}
+.f input{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);font:500 14px var(--f-mono);text-align:right}
+.f input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.badge{display:inline-block;font:600 9px/1 var(--f-mono);letter-spacing:.06em;padding:2px 4px;border-radius:3px;margin-left:5px;vertical-align:2px;color:var(--accent);border:1px solid currentColor}
+.f.done .badge{color:var(--good)}
+
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:16px;min-width:0}
+section.card h2,details.card summary{font-size:15px;margin:0 0 2px}
+details.card{margin-bottom:16px;border-radius:12px}
+details.card .body{padding:0 16px 14px}
+.sub{font-size:12.5px;color:var(--muted);margin:0 0 10px}
+.chart{position:relative;height:260px;touch-action:pan-y}
+.chart canvas{touch-action:pan-y}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
+tr.tot td{font-weight:700;border-bottom:none}
+.flags{display:flex;flex-direction:column;gap:8px}
+.flag{border-left:4px solid var(--steel);background:var(--steel-soft);padding:8px 11px;border-radius:0 8px 8px 0;font-size:13.5px}
+.flag.warn{border-color:var(--warn);background:var(--warn-soft)}
+.flag.bad{border-color:var(--bad);background:var(--bad-soft)}
+.flag.good{border-color:var(--good);background:var(--good-soft)}
+ol.steps{margin:0;padding-left:20px;font-size:13.5px}
+ol.steps li{margin:6px 0}
+.risks{margin:0;padding-left:18px;font-size:13.5px}
+.risks li{margin:5px 0}
+.touch{display:none}
+@media (hover:none){.touch{display:inline}.mouse{display:none}}
+
+@media (max-width:860px){
+  main{grid-template-columns:minmax(0,1fr)}
+  .kpis-inner{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:8px 12px}
+  .kpi{padding:7px 9px}.kpi .v{font-size:17px}
+  main{padding:12px} header{padding:14px 12px 6px} h1{font-size:22px}
+  .f{grid-template-columns:minmax(0,1fr) 112px}
+  .hide-sm{display:none}
+  .chart{height:230px}
+}
+@media (pointer:coarse){
+  .f input{font-size:16px;min-height:44px}
+  .btn{min-height:44px;padding:10px 14px}
+  .back{min-height:44px}
+}
+@media print{
+  .no-print{display:none!important}
+  body{background:#fff;color:#000;padding:0}
+  .kpis{position:static;border:none}
+  .kpis-inner{grid-template-columns:repeat(4,minmax(0,1fr))}
+  main{display:block;padding:0 16px}
+  aside{margin-bottom:16px}
+  .verdict{margin-bottom:16px}
+  details{border:none}
+  section.card,details.card,.verdict,.kpi,.f{break-inside:avoid;page-break-inside:avoid}
+  .chart{height:auto!important}
+  .chart canvas{width:100%!important;max-width:100%!important;height:auto!important}
+  .hide-sm{display:table-cell!important}
+  .f input{border:none;background:transparent}
+  @page{margin:12mm}
+}
+</style>
+</head>
+<body>
+<!--
+  app-id:    cement-silo-calculator
+  version:   0.2.0
+  owner:     lyondsgn
+  purpose:   Go / no-go check on buying a bulk cement silo and bagging our own cement instead of buying bagged cement.
+  uses:      storage
+  externals: https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js (optional: charts only)
+  qb-tables: none
+-->
+<header>
+  <div class="top no-print">
+    <a class="back" id="home" href="#">← All tools</a>
+    <span class="env" id="env"></span>
+  </div>
+  <h1>Cement silo: go or no-go?</h1>
+  <p>Buy cement in bulk, store it in a silo, and bag it ourselves for the crews, instead of buying bagged cement. Change any number under <b>Your numbers</b> and the answer updates. Numbers tagged <span class="badge" style="margin:0">QUOTE</span> or <span class="badge" style="margin:0">CHECK</span> are placeholders until someone puts in a real one.</p>
+</header>
+
+<div class="kpis"><div class="kpis-inner">
+  <div class="kpi" id="kCallBox"><div class="k">Decision</div><div class="v" id="kCall">–</div><div class="s" id="kCallS"></div></div>
+  <div class="kpi"><div class="k">Yearly savings</div><div class="v" id="kSav">–</div><div class="s" id="kSavS"></div></div>
+  <div class="kpi"><div class="k">Payback</div><div class="v" id="kPay">–</div><div class="s" id="kPayS"></div></div>
+  <div class="kpi"><div class="k">Max bulk price</div><div class="v" id="kBe">–</div><div class="s">per ton, to break even</div></div>
+</div></div>
+
+<main>
+  <div class="verdict" id="verdict"></div>
+
+  <aside>
+    <h2>Your numbers</h2>
+    <p class="hint">Saved on this device only. Nothing is sent anywhere.</p>
+    <div id="inputs"></div>
+    <div class="btns no-print">
+      <button class="btn" id="reset" type="button">Reset to defaults</button>
+      <button class="btn" id="print" type="button">Print / save PDF</button>
+    </div>
+  </aside>
+
+  <div id="results">
+    <section class="card">
+      <h2>Bulk price decides it</h2>
+      <p class="sub">Yearly savings at different bulk cement quotes. Above the dashed line = GO. <span class="mouse">Hover</span><span class="touch">Tap</span> the chart for values.</p>
+      <div class="chart"><canvas id="cPrice" aria-label="Yearly savings by bulk cement price"></canvas></div>
+    </section>
+
+    <section class="card">
+      <h2>Yearly cost: today vs. with a silo</h2>
+      <p class="sub">Setup cost not included here (it's in the payback)</p>
+      <div class="tw"><table id="breakdown"></table></div>
+    </section>
+
+    <section class="card">
+      <h2>Cash position over time</h2>
+      <p class="sub">Starts at minus the setup cost and adds savings each year. No resale value assumed.</p>
+      <div class="chart"><canvas id="cCum" aria-label="Cumulative cash position by year"></canvas></div>
+    </section>
+
+    <section class="card">
+      <h2>Things to watch</h2>
+      <div class="flags" id="flags"></div>
+    </section>
+
+    <section class="card">
+      <h2>Check before buying</h2>
+      <ul class="risks">
+        <li><b>Bulk supply:</b> confirm a cement terminal will deliver pneumatically to the yard. Ask about minimum load, blow-off fees, fuel surcharges and winter availability.</li>
+        <li><b>Site:</b> tankers need room to turn and a level pad. The silo needs an engineered foundation, and zoning may limit its height.</li>
+        <li><b>Moisture:</b> cement in a silo can lump. Aeration pads, a tight roof hatch and using each load within 60–90 days prevent most of it.</li>
+        <li><b>Dust &amp; silica:</b> OSHA silica rules apply to bagging. Plan on a bin-vent filter, a dust collector at the packer, respirators and a written exposure plan. Some states require an air permit for the silo vent.</li>
+        <li><b>Cement type:</b> a silo holds one type (usually Type I/II). Specialty cements still come in bags.</li>
+        <li><b>Supplier pricing:</b> the bag supplier's discount may change if we stop buying from them.</li>
+      </ul>
+    </section>
+
+    <details class="card">
+      <summary>How it's calculated</summary>
+      <div class="body"><ol class="steps" id="steps"></ol></div>
+    </details>
+  </div>
+</main>
+
+<script>
+// ---- environment + links (APP_RULES §2) ----
+const ON_QB = /\.quickbase\.com$/i.test(location.hostname);
+const HOME = '../';
+function appUrl(file){
+  return ON_QB ? '?a=dbpage&pagename=' + encodeURIComponent(file.split('/').pop()) : HOME + file;
+}
+document.getElementById('home').href = appUrl('index.html');
+const envEl = document.getElementById('env');
+envEl.textContent = ON_QB ? 'Quickbase' : 'Prototype';
+envEl.className = 'env ' + (ON_QB ? 'prod' : 'proto');
+
+// ---- inputs ----
+// tag: 'q' = needs a quote, 'c' = check our own records. Shown until the value is changed from the default.
+const GROUPS=[['now','Cement we buy today',true],['bulk','Bulk cement',true],['bag','Bagging it ourselves',false],['setup','One-time setup cost',false],['run','Yearly running costs',false],['fin','Time period',false]];
+const F=[
+ {id:'bags',tag:'c',g:'now',l:'Cement bags per month',u:'bags',v:520,s:10},
+ {id:'bagLb',g:'now',l:'Bag weight',u:'lb',v:92,s:1},
+ {id:'bagPrice',g:'now',l:'Price per bag',u:'$',v:11.97,s:0.01},
+ {id:'bulkPrice',tag:'q',g:'bulk',l:'Bulk cement price, delivered',u:'$ per ton',v:140,s:5},
+ {id:'loadTons',tag:'q',g:'bulk',l:'Tanker load size',u:'tons per delivery',v:20,s:1},
+ {id:'loadFee',tag:'q',g:'bulk',l:'Delivery / blow-off fee',u:'$ per load (0 if in price)',v:300,s:25},
+ {id:'loss',g:'bulk',l:'Cement lost',u:'% lumps, spills, cleanout',v:3,s:1},
+ {id:'siloTons',g:'bulk',l:'Silo size',u:'tons',v:50,s:5},
+ {id:'fillLb',g:'bag',l:'Size of the bags we fill',u:'lb per bag',v:92,s:1},
+ {id:'bagCost',tag:'q',g:'bag',l:'Cost of each empty bag',u:'$ per bag',v:0.5,s:0.05},
+ {id:'bagRate',tag:'c',g:'bag',l:'Bagging speed',u:'bags per worker-hour',v:120,s:5},
+ {id:'labor',tag:'c',g:'bag',l:'Labor rate',u:'$ per hour, with burden',v:55,s:1},
+ {id:'silo',tag:'q',g:'setup',l:'Silo + screw conveyor',u:'$',v:45000,s:1000},
+ {id:'site',tag:'q',g:'setup',l:'Foundation, power, site work',u:'$',v:20000,s:1000},
+ {id:'permits',tag:'q',g:'setup',l:'Engineering & permits',u:'$',v:6000,s:500},
+ {id:'packer',tag:'q',g:'setup',l:'Bagging station + scale',u:'$',v:15000,s:1000},
+ {id:'dust',tag:'q',g:'setup',l:'Dust collector',u:'$',v:12000,s:1000},
+ {id:'maint',g:'run',l:'Maintenance & repairs',u:'$ per year',v:2200,s:100},
+ {id:'power',g:'run',l:'Power',u:'$ per year',v:1500,s:100},
+ {id:'insurance',tag:'q',g:'run',l:'Added insurance',u:'$ per year',v:1500,s:100},
+ {id:'compliance',tag:'q',g:'run',l:'Silica program, air permit',u:'$ per year',v:3000,s:250},
+ {id:'adminHrs',g:'run',l:'Ordering, inspections',u:'hours per month',v:4,s:1},
+ {id:'years',g:'fin',l:'Years to evaluate',u:'years',v:5,s:1},
+ {id:'rate',g:'fin',l:'Loan rate',u:'% per year (or return we\'d get elsewhere)',v:3,s:0.5},
+];
+const DEF=Object.fromEntries(F.map(f=>[f.id,f.v]));
+const KEY='qbw.cement-silo-calculator.inputs.v3';
+let P={...DEF};
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s&&typeof s==='object')for(const k in DEF)if(typeof s[k]==='number')P[k]=s[k];}catch(e){}
+
+const host=document.getElementById('inputs');
+const TAGTXT={q:'QUOTE',c:'CHECK'};
+GROUPS.forEach(([g,title,open])=>{
+  const d=document.createElement('details');if(open)d.open=true;
+  d.innerHTML=`<summary>${title}</summary><div class="fields"></div>`;
+  const box=d.querySelector('.fields');
+  F.filter(f=>f.g===g).forEach(f=>{
+    const row=document.createElement('div');row.className='f';row.dataset.id=f.id;
+    const badge=f.tag?`<span class="badge">${TAGTXT[f.tag]}</span>`:'';
+    row.innerHTML=`<label for="i_${f.id}">${f.l}${badge}<span class="u">${f.u}</span></label><input type="number" inputmode="decimal" id="i_${f.id}" step="${f.s}">`;
+    box.appendChild(row);
+  });
+  host.appendChild(d);
+});
+function fill(){F.forEach(f=>document.getElementById('i_'+f.id).value=P[f.id]);}
+fill();
+let tmr;
+host.addEventListener('input',e=>{const id=e.target.id.slice(2);if(!(id in P))return;P[id]=parseFloat(e.target.value)||0;clearTimeout(tmr);tmr=setTimeout(update,120);});
+document.getElementById('reset').onclick=()=>{P={...DEF};fill();update();};
+document.getElementById('print').onclick=()=>window.print();
+
+// Printing: open every section, redraw charts at a fixed page width with values written on them
+// (tooltips can't show on paper), then restore the screen view.
+let PRINTING=false;
+const PRINT_W=680, PRINT_H=270;
+window.addEventListener('beforeprint',()=>{
+  document.querySelectorAll('details').forEach(d=>d.open=true);
+  PRINTING=true;update();
+  
+});
+window.addEventListener('afterprint',()=>{PRINTING=false;update();});
+
+/* ---------- the model: one year, same every year ---------- */
+function calc(p){
+  const bagsYr=p.bags*12;
+  const tons=bagsYr*p.bagLb/2000;                          // cement used per year
+  const today=bagsYr*p.bagPrice;                            // what we spend now (bags are delivered)
+  const tonsBought=tons*(1+p.loss/100);
+  const cement=tonsBought*p.bulkPrice;
+  const loads=p.loadTons>0?tonsBought/p.loadTons:0;
+  const delivery=loads*p.loadFee;
+  const fills=p.fillLb>0?tons*2000/p.fillLb:0;              // bags we fill per year
+  const bagHrs=p.bagRate>0?fills/p.bagRate:0;
+  const bagging=fills*p.bagCost+bagHrs*p.labor;
+  const running=p.maint+p.power+p.insurance+p.compliance+p.adminHrs*12*p.labor;
+  const withSilo=cement+delivery+bagging+running;
+  const savings=today-withSilo;
+  const setup=p.silo+p.site+p.permits+p.packer+p.dust;
+  const N=Math.max(1,Math.round(p.years)), r=p.rate/100;
+  const annuity=r>0?(1-Math.pow(1+r,-N))/r:N;               // today's value of $1/yr for N years
+  const value=-setup+savings*annuity;                        // NPV
+  const payback=savings>0?setup/savings:null;
+  const needed=setup/annuity;                                // yearly savings needed to break even
+  const maxBulk=tonsBought>0?(today-delivery-bagging-running-needed)/tonsBought:0;
+  return {bagsYr,tons,today,tonsBought,cement,loads,delivery,fills,bagHrs,bagging,running,withSilo,savings,setup,N,annuity,value,payback,needed,maxBulk};
+}
+
+const $=(n,d=0)=>(n<0?'−':'')+'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});
+const $k=n=>{const a=Math.abs(n),s=n<0?'−':'';return a>=1e6?s+'$'+(a/1e6).toFixed(2)+'M':a>=1e4?s+'$'+(a/1e3).toFixed(0)+'k':a>=1e3?s+'$'+(a/1e3).toFixed(1)+'k':s+'$'+a.toFixed(0);};
+const n0=n=>Math.round(n).toLocaleString('en-US');
+const n1=n=>n.toLocaleString('en-US',{maximumFractionDigits:1});
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $id=id=>document.getElementById(id);
+const charts={};
+function mk(id,cfg){
+  if(charts[id])charts[id].destroy();
+  cfg.options.responsive=!PRINTING;
+  if(PRINTING)cfg.options.devicePixelRatio=2;
+  charts[id]=new Chart($id(id),cfg);
+  if(PRINTING)charts[id].resize(PRINT_W,PRINT_H);
+}
+
+// Writes values directly on the charts so they read without hovering (and in print).
+const labelPlugin={id:'siloLabels',afterDatasetsDraw(chart,_a,o){
+  if(!o||!o.on)return;
+  const {ctx,chartArea:a,scales}=chart;
+  ctx.save();ctx.font='600 11px '+css('--f-mono');ctx.fillStyle=o.ink;
+  if(o.bars){
+    const meta=chart.getDatasetMeta(0);
+    const w=meta.data.length?meta.data[0].width:0;
+    if(PRINTING||w>=30) meta.data.forEach((el,i)=>{
+      const v=chart.data.datasets[0].data[i];ctx.textAlign='center';
+      if(v>=0){ctx.textBaseline='bottom';ctx.fillText($k(v),el.x,Math.max(a.top+12,el.y-3));}
+      else{ctx.textBaseline='top';ctx.fillText($k(v),el.x,Math.min(a.bottom-12,el.y+3));}
+    });
+  }
+  if(o.mark&&o.mark.x>=scales.x.min&&o.mark.x<=scales.x.max){
+    const x=scales.x.getPixelForValue(o.mark.x);
+    ctx.strokeStyle=o.good;ctx.setLineDash([3,3]);ctx.lineWidth=1.5;
+    ctx.beginPath();ctx.moveTo(x,a.top);ctx.lineTo(x,a.bottom);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=o.good;ctx.textBaseline='top';
+    const left=x>a.left+(a.right-a.left)/2;ctx.textAlign=left?'right':'left';
+    ctx.fillText(o.mark.text,x+(left?-5:5),a.top+4);
+  }
+  if(o.point){
+    const x=scales.x.getPixelForValue(o.point.x),y=scales.y.getPixelForValue(o.point.y);
+    const left=x>a.left+(a.right-a.left)/2;
+    ctx.fillStyle=o.ink;ctx.textAlign=left?'right':'left';ctx.textBaseline='middle';
+    ctx.fillText(o.point.text,x+(left?-11:11),Math.min(a.bottom-8,Math.max(a.top+8,y)));
+  }
+  ctx.restore();
+}};
+
+function update(){
+  try{localStorage.setItem(KEY,JSON.stringify(P));}catch(e){}
+  const R=calc(P);
+  const go=R.value>=0;
+
+  // placeholder tracking
+  const tagged=F.filter(f=>f.tag);
+  let open=0;
+  tagged.forEach(f=>{
+    const done=P[f.id]!==DEF[f.id];if(!done)open++;
+    const row=host.querySelector(`.f[data-id="${f.id}"]`);row.classList.toggle('done',done);
+    row.querySelector('.badge').textContent=(done?'✓ ':'')+TAGTXT[f.tag];
+  });
+
+  // KPIs
+  $id('kCallBox').className='kpi '+(go?'go':'nogo');
+  const kc=$id('kCall');kc.textContent=go?'GO':'NO-GO';kc.className='v '+(go?'pos':'neg');
+  $id('kCallS').textContent=`${$k(R.value)} over ${R.N} yr`;
+  const kS=$id('kSav');kS.textContent=$k(R.savings);kS.className='v '+(R.savings>=0?'pos':'neg');
+  $id('kSavS').textContent=R.bagsYr>0?$(R.savings/R.bagsYr,2)+' per bag':'';
+  $id('kPay').textContent=R.payback!==null?n1(R.payback)+' yr':'never';
+  $id('kPayS').textContent='on '+$k(R.setup)+' setup';
+  const kB=$id('kBe');kB.textContent=R.maxBulk>0?$(R.maxBulk):'none';kB.className='v '+(P.bulkPrice<=R.maxBulk?'pos':'neg');
+
+  // verdict
+  const bagTon=P.bagLb>0?P.bagPrice/(P.bagLb/2000):0;
+  const v=$id('verdict');
+  const tail=` We pay ${$(bagTon)}/ton for cement in bags today.`;
+  if(go){v.className='verdict good';
+    v.innerHTML=`<div class="call">GO</div><p>At ${$(P.bulkPrice)}/ton the silo saves about <b>${$k(R.savings)} a year</b> and pays back its ${$k(R.setup)} setup in about <b>${n1(R.payback)} years</b>. Over ${R.N} years it comes out ${$k(R.value)} ahead after a ${P.rate}% loan rate. It stays a GO as long as bulk cement is under <b>${$(R.maxBulk)}/ton</b> delivered.${tail}</p>`;
+  }else{v.className='verdict bad';
+    v.innerHTML=`<div class="call">NO-GO</div><p>`+(R.savings>0
+      ?`At ${$(P.bulkPrice)}/ton the silo saves ${$k(R.savings)} a year, but it takes ${n1(R.payback)} years to get the ${$k(R.setup)} setup back. That's too slow to cover a ${P.rate}% loan over ${R.N} years.`
+      :`At ${$(P.bulkPrice)}/ton the silo costs more per year than buying bags.`)
+      +` It turns into a GO if bulk cement comes in at or under <b>${R.maxBulk>0?$(R.maxBulk)+'/ton':'— (no price works)'}</b> delivered.${tail}</p>`;
+  }
+  v.innerHTML+= open
+    ? `<p class="note">${open} of ${tagged.length} numbers are still placeholders (tagged QUOTE or CHECK). Replace them before treating this as the answer.</p>`
+    : `<p class="note">All tagged numbers have been filled in.</p>`;
+
+  // steps
+  $id('steps').innerHTML=[
+    `<b>Cement we use:</b> ${n0(P.bags)} bags × 12 × ${P.bagLb} lb = <b>${n1(R.tons)} tons/yr</b>`,
+    `<b>Today:</b> ${n0(R.bagsYr)} bags × ${$(P.bagPrice,2)} = <b>${$(R.today)}/yr</b>`,
+    `<b>Bulk cement:</b> ${n1(R.tons)} t + ${P.loss}% loss = ${n1(R.tonsBought)} t × ${$(P.bulkPrice)} = <b>${$(R.cement)}</b>`,
+    `<b>Deliveries:</b> ${n1(R.tonsBought)} t ÷ ${P.loadTons} t = ${n1(R.loads)} loads × ${$(P.loadFee)} = <b>${$(R.delivery)}</b>`,
+    `<b>Bagging:</b> ${n0(R.fills)} bags × ${$(P.bagCost,2)} + ${n0(R.bagHrs)} hr × ${$(P.labor)} = <b>${$(R.bagging)}</b>`,
+    `<b>Running costs:</b> maintenance, power, insurance, compliance + ${P.adminHrs} hr/mo admin = <b>${$(R.running)}</b>`,
+    `<b>Savings:</b> today − (cement + deliveries + bagging + running) = <b>${$(R.savings)}/yr</b>`,
+    `<b>Payback:</b> ${$(R.setup)} setup ÷ ${$(R.savings)} = <b>${R.payback!==null?n1(R.payback)+' years':'never'}</b>`,
+    `<b>GO test:</b> savings over ${R.N} years in today's dollars (at ${P.rate}%) − setup = <b>${$(R.value)}</b>. GO if that's zero or more, which needs at least <b>${$(R.needed)}/yr</b> in savings.`,
+  ].map(s=>`<li>${s}</li>`).join('');
+
+  // breakdown
+  const rows=[
+    ['Bagged cement',`${n0(R.bagsYr)} bags`,R.bagsYr*P.bagPrice,0],
+    ['Bulk cement',`${n1(R.tonsBought)} t`,0,R.cement],
+    ['Tanker deliveries',`${n1(R.loads)} loads`,0,R.delivery],
+    ['Bagging (bags + labor)',`${n0(R.fills)} bags · ${n0(R.bagHrs)} hr`,0,R.bagging],
+    ['Running costs','',0,R.running],
+  ].filter(r=>r[2]||r[3]);
+  $id('breakdown').innerHTML=`<tr><th></th><th class="hide-sm">Qty / yr</th><th>Today</th><th>With silo</th></tr>`+
+    rows.map(r=>`<tr><td>${r[0]}</td><td class="num hide-sm">${r[1]}</td><td class="num">${r[2]?$(r[2]):'–'}</td><td class="num">${r[3]?$(r[3]):'–'}</td></tr>`).join('')+
+    `<tr class="tot"><td>Total per year</td><td class="hide-sm"></td><td class="num">${$(R.today)}</td><td class="num">${$(R.withSilo)}</td></tr>`+
+    `<tr class="tot"><td>Savings per year</td><td class="hide-sm"></td><td></td><td class="num ${R.savings>=0?'pos':'neg'}">${$(R.savings)}</td></tr>`;
+
+  // flags
+  const fl=[];const daily=R.tonsBought/365;
+  if(P.loadTons>P.siloTons) fl.push(['bad',`A ${P.loadTons} t delivery won't fit in a ${P.siloTons} t silo.`]);
+  else if(P.siloTons-P.loadTons<daily*7) fl.push(['warn',`Less than a week of cement left in the silo when the next load is ordered. Size up the silo or plan deliveries carefully.`]);
+  if(daily>0){const d=P.loadTons/daily;
+    if(d>90)fl.push(['bad',`Each load lasts about ${n0(d)} days. Cement sitting that long can lump. Order smaller loads or use more.`]);
+    else if(d>60)fl.push(['warn',`Each load lasts about ${n0(d)} days. OK with good aeration and first-in, first-out use.`]);
+    else fl.push(['good',`Each load lasts about ${n0(d)} days (${n1(R.loads)} deliveries a year). Good turnover.`]);}
+  fl.push(['',`We'd fill ${n0(R.fills)} bags a year (${n1(R.fills/52)} a week), about ${n0(R.bagHrs)} worker-hours.`]);
+  if(P.fillLb>200) fl.push(['warn',`${n0(P.fillLb)} lb bags need a forklift or skid steer at the yard and on every job site.`]);
+  $id('flags').innerHTML=fl.map(([c,t])=>`<div class="flag ${c}">${t}</div>`).join('');
+
+  // charts (optional: page works without Chart.js)
+  if(typeof Chart==='undefined')return;
+  const grid=css('--line'),INK=css('--ink'),ACC=css('--accent'),STL=css('--steel');
+  Chart.defaults.font.family=css('--f-body');Chart.defaults.color=css('--muted');
+  const narrow=!PRINTING&&window.innerWidth<560;
+  const lbl={on:true,ink:INK,good:css('--good')};
+  const money={callback:v=>$k(v),maxTicksLimit:narrow?5:8};
+  const zero={color:c=>c.tick.value===0?INK:grid,lineWidth:c=>c.tick.value===0?1.5:1};
+  const events=['mousemove','mouseout','click','touchstart','touchmove'];
+  // price
+  const lo=Math.max(0,Math.min(80,Math.floor(P.bulkPrice*0.6))),hi=Math.max(bagTon,P.bulkPrice*1.3,lo+20);
+  const pp=[];for(let i=0;i<=40;i++){const x=lo+(hi-lo)*i/40;pp.push({x,y:calc({...P,bulkPrice:x}).savings});}
+  mk('cPrice',{type:'line',data:{datasets:[
+    {label:'Yearly savings',data:pp,borderColor:ACC,borderWidth:3,pointRadius:0},
+    {label:'Needed for GO',data:[{x:lo,y:R.needed},{x:hi,y:R.needed}],borderColor:STL,borderDash:[5,4],borderWidth:2,pointRadius:0},
+    {label:'Current quote',data:[{x:P.bulkPrice,y:R.savings}],type:'scatter',pointRadius:7,pointStyle:'rectRot',backgroundColor:INK},
+  ]},plugins:[labelPlugin],options:{maintainAspectRatio:false,animation:false,events,interaction:{mode:'nearest',intersect:false},
+    scales:{x:{type:'linear',title:{display:true,text:'Bulk cement $/ton delivered'},ticks:{callback:v=>'$'+v,maxTicksLimit:narrow?5:9},grid:{color:grid}},y:{ticks:money,grid:zero}},
+    plugins:{siloLabels:{...lbl,
+        point:{x:P.bulkPrice,y:R.savings,text:`Quote ${$(P.bulkPrice)}: ${$k(R.savings)}/yr`},
+        mark:R.maxBulk>0?{x:R.maxBulk,text:`GO below ${$(R.maxBulk)}/ton`}:null},
+      legend:{display:true,position:'bottom',labels:{boxWidth:14}},tooltip:{callbacks:{title:i=>'$'+Math.round(i[0].parsed.x)+'/ton',label:i=>i.dataset.label+': '+$k(i.parsed.y)}}}}});
+  // cumulative
+  const cum=[-R.setup];for(let t=1;t<=R.N;t++)cum.push(cum[t-1]+R.savings);
+  mk('cCum',{type:'bar',data:{labels:cum.map((_,i)=>'Yr '+i),datasets:[{data:cum,backgroundColor:cum.map(c=>c>=0?css('--good'):css('--bad')),borderRadius:3}]},plugins:[labelPlugin],
+    options:{maintainAspectRatio:false,animation:false,events,layout:{padding:{top:16}},scales:{x:{grid:{display:false},ticks:{autoSkip:true,maxRotation:0}},y:{ticks:money,grid:zero,grace:'8%'}},
+      plugins:{siloLabels:{...lbl,bars:true},legend:{display:false},tooltip:{callbacks:{label:i=>$k(i.parsed.y)}}}}});
+}
+update();
+try{window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',update);}catch(e){}
+let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(update,200);});
+</script>
+</body>
+</html>
