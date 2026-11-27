@@ -8,11 +8,11 @@
 <title>Drum Flow Sim</title>
 <!--
   app-id:    drum-flow-sim
-  version:   0.1.0
+  version:   0.2.0
   owner:     lyondsgn
   purpose:   Basic particle flow simulation of concrete, water, sand or rock inside a tilted mixer drum imported from STL.
   uses:      storage
-  externals: https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js ; Google Fonts (system-font fallback)
+  externals: https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js ; Google Fonts (system-font fallback). Uses WebGPU when available.
   qb-tables: none
 -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -209,8 +209,9 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
       <h2>Drive</h2>
       <div class="row">
         <label for="rpmR">Drum speed <span class="unit">RPM</span></label>
-        <input class="num" id="rpmN" type="number" inputmode="decimal" min="0" max="18" step="0.5">
-        <input id="rpmR" type="range" min="0" max="18" step="0.5" aria-label="Drum speed">
+        <input class="num" id="rpmN" type="number" inputmode="decimal" min="0" max="40" step="0.5">
+        <input id="rpmR" type="range" min="0" max="40" step="0.5" aria-label="Drum speed">
+        <div class="hint">Above roughly 37 RPM, centrifugal force at the shell exceeds gravity and the load rides around with the drum.</div>
       </div>
       <div class="row" style="grid-template-columns:minmax(0,1fr)">
         <span class="lab">Direction <span class="unit">viewed from the rear (closed end)</span></span>
@@ -222,7 +223,7 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
       <div class="btns">
         <button class="btn primary" id="play" type="button">▶ Play</button>
         <label class="info" for="speed" style="margin:0;display:flex;align-items:center;gap:6px">Sim speed
-          <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+          <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
       </div>
       <p class="note" style="margin:0">Mixing vs. discharging depends on the fin hand. Try both directions. Material that passes the opening drops onto the ground and piles up.</p>
     </section>
@@ -248,6 +249,13 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
     <details class="card" id="detailCard">
       <summary>Simulation detail</summary>
       <div class="row" style="grid-template-columns:minmax(0,1fr)">
+        <span class="lab">Engine</span>
+        <div class="seg" role="group" aria-label="Engine">
+          <button type="button" data-engine="gpu">GPU (WebGPU)</button>
+          <button type="button" data-engine="cpu">CPU</button>
+        </div>
+      </div>
+      <div class="row" style="grid-template-columns:minmax(0,1fr)">
         <span class="lab">Quality preset</span>
         <div class="seg" role="group" aria-label="Quality preset">
           <button type="button" data-q="draft">Draft</button>
@@ -257,8 +265,8 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
       </div>
       <div class="row">
         <label for="partR">Target particles</label>
-        <input class="num" id="partN" type="number" inputmode="numeric" min="500" max="40000" step="500">
-        <input id="partR" type="range" min="500" max="40000" step="500" aria-label="Target particles">
+        <input class="num" id="partN" type="number" inputmode="numeric" min="500" max="250000" step="500">
+        <input id="partR" type="range" min="500" max="250000" step="500" aria-label="Target particles">
         <div class="hint" id="partHint"></div>
       </div>
       <div class="row">
@@ -268,8 +276,8 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
       </div>
       <div class="row">
         <label for="subR">Max substeps / frame</label>
-        <input class="num" id="subN" type="number" inputmode="numeric" min="1" max="16" step="1">
-        <input id="subR" type="range" min="1" max="16" step="1" aria-label="Max substeps per frame">
+        <input class="num" id="subN" type="number" inputmode="numeric" min="1" max="32" step="1">
+        <input id="subR" type="range" min="1" max="32" step="1" aria-label="Max substeps per frame">
       </div>
       <div class="row">
         <label for="voxR">Collision grid <span class="unit">mm</span></label>
@@ -283,6 +291,7 @@ select{font:500 14px var(--f-body);color:var(--ink);background:var(--bg);border:
       <label class="check"><input type="checkbox" id="pCoh"><span>Cohesion<small>Particles stick together (paste, wet sand).</small></span></label>
       <label class="check"><input type="checkbox" id="pWall"><span>Wall friction<small>Drum shell and fins drag material along.</small></span></label>
       <p class="info" id="engineInfo"></p>
+      <p class="info" id="perfInfo"></p>
     </details>
 
     <details class="card" id="matCard">
@@ -322,7 +331,7 @@ function simWorker(self){
   let S = null;   // particle state
   const P = { tilt:16*PI/180, rpm:0, dir:1, rho:2400, mu:100, tau:1400, fric:0.3, wall:0.35, coh:0.35, repose:24,
     iters:3, maxSub:6, rotFrame:true, plastic:true, friction:true, cohesion:true, wallFric:true,
-    timeScale:1, colorMode:0, ramp:6, kYield:1.0 };
+    timeScale:1, colorMode:0, ramp:10, kYield:1.0 };
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const post = (m, tr) => self.postMessage(m, tr || []);
 
@@ -573,8 +582,11 @@ function simWorker(self){
     S.pox = -S.pn*S.pcs/2; S.poz = mouthZw + 0.3 - S.pn*S.pcs/2;
     S.H = new Float32Array(S.pn*S.pn);
     post({ type:'filled', fillId:m.fillId, n, d, want, capacity: capN*d*d*d, capacityVox: capacityAt(P.tilt), level: n? hgt[order[n-1]] : 0,
-           ground:S.y0, pileZ: mouthZw + 0.3, pileSize: S.pn*S.pcs, zExit:G.zExit });
-    postFrame();
+           ground:S.y0, pileZ: mouthZw + 0.3, pileSize: S.pn*S.pcs, zExit:G.zExit,
+           gpu: m.gpu ? { x:S.x.slice(0,n*3), tr:S.tr.slice(0,n), phi:G.phi.slice(), ox:G.ox, oy:G.oy, oz:G.oz, nx:G.nx, ny:G.ny, nz:G.nz, vox:G.vox,
+             h:S.h, K6:S.K6, KS:S.KS, rho0:S.rho0, eps:S.eps, cnx:S.cnx, cny:S.cny, cnz:S.cnz, zExit:G.zExit,
+             y0:S.y0, pox:S.pox, poz:S.poz, pcs:S.pcs, pn:S.pn, rmax:G.mesh.rmax } : null });
+    if (m.gpu) S.fillId = -1; else postFrame();
   }
 
   /* ---------- time stepping ---------- */
@@ -582,8 +594,9 @@ function simWorker(self){
     const t0=now();
     const target = Math.min(realDt, 0.05)*P.timeScale;
     const r = S.r;
-    const dtCFL = 0.8*r/Math.max(S.vmaxLast, 0.25);
-    const dtMax = Math.min(dtCFL, 1/60);
+    // step size from the drum speed, not the fastest stray particle (velocities are capped to match)
+    const vRef = Math.max(1.5, 1.2*Math.abs(P.rpm)*2*PI/60*G.mesh.rmax + 1.0);
+    const dtMax = Math.min(0.8*r/vRef, 1/60);
     let nsub = Math.ceil(target/dtMax); if (nsub<1) nsub=1; if (nsub>P.maxSub) nsub=P.maxSub;
     const dt = Math.min(target/nsub, dtMax);
     for (let s=0;s<nsub;s++){ if (S.n>0) substep(dt); else advanceDrive(dt); }
@@ -835,6 +848,395 @@ function simWorker(self){
 }
 </script>
 <script>
+/* =====================================================================
+   GPU engine (WebGPU compute). Same model as simWorker: position-based
+   incompressible flow + Bingham / Mohr-Coulomb smoothing + wall SDF,
+   solved in the rotating drum frame. Particles are re-sorted into a
+   uniform cell grid every substep (counting sort), so neighbour loops
+   read contiguous memory. Spilled particles keep their slot and are
+   integrated in world space (state 1 = falling, 2 = on the pile).
+   ===================================================================== */
+async function createGpuSim(){
+  if (!navigator.gpu) throw new Error(window.isSecureContext === false
+    ? 'the page is not on a secure address (WebGPU needs https://, localhost or a local file)'
+    : 'this browser has no WebGPU (use current Chrome, Edge or Safari; embedded previews such as the VS Code preview usually lack it)');
+  let adapter;
+  try { adapter = await navigator.gpu.requestAdapter({ powerPreference:'high-performance' }); }
+  catch(e){ throw new Error('requesting a GPU adapter failed: ' + (e && e.message || e)); }
+  if (!adapter) throw new Error('the browser found no usable GPU adapter (GPU blocklisted, hardware acceleration turned off, or remote desktop)');
+  const L = adapter.limits;
+  const device = await adapter.requestDevice({ requiredLimits:{
+    maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxBufferSize: L.maxBufferSize,
+    maxStorageBuffersPerShaderStage: Math.min(8, L.maxStorageBuffersPerShaderStage) } });
+  const info = adapter.info || {};
+  const name = [info.vendor, info.architecture, info.description].filter(Boolean).join(' ') || 'GPU';
+  const SU = GPUBufferUsage, PI = Math.PI, G0 = 9.81, USTRIDE = 512, MAXSUB = 32;
+
+  const UF = ('n:u32 C:u32 cnx:u32 cny:u32 cnz:u32 gnx:u32 gny:u32 gnz:u32 ox oy oz vox dt h d r K6 KS inv0 eps '
+    + 'coh cv base tauY fr rho mw tw gx gy gz w alpha rf zExit vcap sT cT sTi cTi y0 pox poz pcs pn:u32 B:u32 bs ext '
+    + 'e1x e1y e1z e2x e2y e2z upx upy upz tanR gmag hstep seed:u32 xmax ymax pad0').split(' ').map(s => { const [k,t] = s.split(':'); return [k, t||'f32']; });
+  const UI = {}; UF.forEach(([k,t],i) => UI[k] = [i,t]);
+  const USIZE = Math.ceil(UF.length*4/16)*16;
+  const HEAD = `struct U { ${UF.map(([k,t]) => k+':'+t).join(', ')} };
+@group(0) @binding(0) var<uniform> u: U;
+fn cellOf3(p: vec3f) -> vec3i {
+  let q = floor((p - vec3f(u.ox, u.oy, u.oz)) / u.h);
+  return clamp(vec3i(q), vec3i(0, 0, 0), vec3i(i32(u.cnx) - 1, i32(u.cny) - 1, i32(u.cnz) - 1));
+}
+fn cellId(c: vec3i) -> u32 { return u32(c.x) + u32(c.y) * u.cnx + u32(c.z) * u.cnx * u.cny; }
+`;
+  const NB = (pos, body) => `
+  { let c0 = cellOf3(${pos});
+    for (var dz = -1; dz <= 1; dz++) { for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) {
+      let cc = c0 + vec3i(dx, dy, dz);
+      if (cc.x < 0 || cc.y < 0 || cc.z < 0 || cc.x >= i32(u.cnx) || cc.y >= i32(u.cny) || cc.z >= i32(u.cnz)) { continue; }
+      let id = cellId(cc); let a = start[id]; let e = start[id + 1u];
+      for (var j = a; j < e; j++) { if (j == i) { continue; } ${body} }
+    } } } }`;
+  const T = { v4:'array<vec4f>', v2u:'array<vec2u>', u:'array<u32>', f:'array<f32>', au:'array<atomic<u32>>' };
+  const K = {
+    predict: { b:[['X','w','v4'],['V','w','v4'],['P','w','v4'],['info','w','v2u'],['cnt','w','au'],['H','w','au']], code:`
+fn hash(a: u32) -> f32 { var x = a * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; x = (x >> 22u) ^ x; return f32(x) / 4294967295.0; }
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  var x = X[i]; var v = V[i]; var p = x.xyz; var cell = u.C; var push = 0.0;
+  if (x.w == 0.0) {
+    var a = vec3f(u.gx, u.gy, u.gz);
+    if (u.rf > 0.5) {
+      a.x += u.w * u.w * x.x + 2.0 * u.w * v.y + u.alpha * x.y;
+      a.y += u.w * u.w * x.y - 2.0 * u.w * v.x - u.alpha * x.x;
+    }
+    var vv = v.xyz + a * u.dt;
+    let s = length(vv); if (s > u.vcap) { vv = vv * (u.vcap / s); }
+    v = vec4f(vv, v.w); p = x.xyz + vv * u.dt;
+    cell = cellId(cellOf3(p));
+  } else if (x.w == 1.0) {
+    var vv = v.xyz; vv.y -= u.gmag * u.dt;
+    p = x.xyz + vv * u.dt; push = -1.0;
+    let pn = i32(u.pn);
+    var a = clamp(i32(floor((p.x - u.pox) / u.pcs)), 0, pn - 1);
+    var b = clamp(i32(floor((p.z - u.poz) / u.pcs)), 0, pn - 1);
+    let hh = f32(atomicLoad(&H[u32(a + b * pn)])) * u.hstep;
+    if (p.y - u.r <= u.y0 + hh) {
+      for (var it = 0; it < 64; it++) {
+        let hc = f32(atomicLoad(&H[u32(a + b * pn)]));
+        var best = -1; var bh = hc;
+        for (var db = -1; db <= 1; db++) { for (var da = -1; da <= 1; da++) {
+          if (da == 0 && db == 0) { continue; }
+          let a2 = a + da; let b2 = b + db;
+          if (a2 < 0 || b2 < 0 || a2 >= pn || b2 >= pn) { continue; }
+          let h2 = f32(atomicLoad(&H[u32(a2 + b2 * pn)]));
+          var thr = u.tanR; if (da != 0 && db != 0) { thr = thr * 1.414; }
+          if ((hc - h2) > thr && h2 < bh) { bh = h2; best = a2 + b2 * pn; }
+        } }
+        if (best < 0) { break; }
+        a = best % pn; b = best / pn;
+      }
+      let old = atomicAdd(&H[u32(a + b * pn)], 1u);
+      p = vec3f(u.pox + (f32(a) + 0.2 + 0.6 * hash(i * 3u + u.seed)) * u.pcs, u.y0 + f32(old) * u.hstep + u.r,
+                u.poz + (f32(b) + 0.2 + 0.6 * hash(i * 7u + u.seed)) * u.pcs);
+      vv = vec3f(0.0); x.w = 2.0;
+    }
+    v = vec4f(vv, v.w);
+    X[i] = x;
+  } else { push = -1.0; v = vec4f(0.0, 0.0, 0.0, v.w); }
+  V[i] = v; P[i] = vec4f(p, push);
+  let off = atomicAdd(&cnt[cell], 1u);
+  info[i] = vec2u(cell, off);
+}` },
+    scan: { b:[['cnt','r','u'],['start','w','u']], wg:1, code:`
+var<workgroup> part: array<u32, 256>;
+@compute @workgroup_size(256) fn main(@builtin(local_invocation_id) lid: vec3u) {
+  let total = u.C + 1u; let per = (total + 255u) / 256u;
+  let s = min(lid.x * per, total); let e = min(s + per, total);
+  var sum = 0u; for (var k = s; k < e; k++) { sum += cnt[k]; }
+  part[lid.x] = sum; workgroupBarrier();
+  for (var off = 1u; off < 256u; off = off * 2u) {
+    var add = 0u; if (lid.x >= off) { add = part[lid.x - off]; }
+    workgroupBarrier(); part[lid.x] += add; workgroupBarrier();
+  }
+  var run = 0u; if (lid.x > 0u) { run = part[lid.x - 1u]; }
+  for (var k = s; k < e; k++) { start[k] = run; run += cnt[k]; }
+  if (lid.x == 255u) { start[total] = part[255]; }
+}` },
+    scatter: { b:[['X','r','v4'],['V','r','v4'],['P','r','v4'],['info','r','v2u'],['start','r','u'],['X2','w','v4'],['V2','w','v4'],['P2','w','v4']], code:`
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  let c = info[i]; let dst = start[c.x] + c.y;
+  X2[dst] = X[i]; V2[dst] = V[i]; P2[dst] = P[i];
+}` },
+    lambda: { b:[['P2','r','v4'],['start','r','u'],['lam','w','f']], code:`
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  let pi = P2[i]; if (pi.w < 0.0) { lam[i] = 0.0; return; }
+  let h2 = u.h * u.h; var rho = u.K6 * h2 * h2 * h2; var g = vec3f(0.0); var s2 = 0.0;
+  ${NB('pi.xyz', `let dd = pi.xyz - P2[j].xyz; let r2 = dot(dd, dd);
+        if (r2 < h2) { let q = h2 - r2; rho += u.K6 * q * q * q;
+          if (r2 > 1e-12) { let r = sqrt(r2); let hr = u.h - r; let gg = dd * (-u.KS * hr * hr / r * u.inv0); g += gg; s2 += dot(gg, gg); } }`)}
+  var C = rho * u.inv0 - 1.0; if (C < 0.0) { C = C * u.coh; }
+  lam[i] = -C / (s2 + dot(g, g) + u.eps);
+}` },
+    delta: { b:[['P2','r','v4'],['lam','r','f'],['start','r','u'],['P3','w','v4'],['N','w','v4'],['phi','r','f']], code:`
+fn sdf(p: vec3f) -> vec4f {
+  let f = (p - vec3f(u.ox, u.oy, u.oz)) / u.vox;
+  if (f.x < 0.0 || f.y < 0.0 || f.z < 0.0 || f.x >= f32(u.gnx - 1u) || f.y >= f32(u.gny - 1u) || f.z >= f32(u.gnz - 1u)) { return vec4f(10.0, 0.0, 0.0, 0.0); }
+  let fi = floor(f); let t = f - fi; let q = vec3u(fi);
+  let nx = u.gnx; let sxy = u.gnx * u.gny; let b = q.x + q.y * nx + q.z * sxy;
+  let c000 = phi[b]; let c100 = phi[b + 1u]; let c010 = phi[b + nx]; let c110 = phi[b + nx + 1u];
+  let c001 = phi[b + sxy]; let c101 = phi[b + sxy + 1u]; let c011 = phi[b + sxy + nx]; let c111 = phi[b + sxy + nx + 1u];
+  let ux = 1.0 - t.x; let uy = 1.0 - t.y; let uz = 1.0 - t.z;
+  let v = ((c000 * ux + c100 * t.x) * uy + (c010 * ux + c110 * t.x) * t.y) * uz + ((c001 * ux + c101 * t.x) * uy + (c011 * ux + c111 * t.x) * t.y) * t.z;
+  let gx = (((c100 - c000) * uy + (c110 - c010) * t.y) * uz + ((c101 - c001) * uy + (c111 - c011) * t.y) * t.z) / u.vox;
+  let gy = (((c010 - c000) * ux + (c110 - c100) * t.x) * uz + ((c011 - c001) * ux + (c111 - c101) * t.x) * t.z) / u.vox;
+  let gz = (((c001 - c000) * ux + (c101 - c100) * t.x) * uy + ((c011 - c010) * ux + (c111 - c110) * t.x) * t.y) / u.vox;
+  return vec4f(v, gx, gy, gz);
+}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  let pi = P2[i]; if (pi.w < 0.0) { P3[i] = pi; return; }
+  let h2 = u.h * u.h; let li = lam[i]; var dp = vec3f(0.0);
+  ${NB('pi.xyz', `let dd = pi.xyz - P2[j].xyz; let r2 = dot(dd, dd);
+        if (r2 < h2 && r2 > 1e-12) { let r = sqrt(r2); let hr = u.h - r; dp += dd * (-u.KS * hr * hr / r * u.inv0 * (li + lam[j])); }`)}
+  let lim = 0.5 * u.d;
+  var p = pi.xyz + clamp(dp, vec3f(-lim), vec3f(lim)); var push = pi.w;
+  let s = sdf(p);
+  if (s.x < u.r) { let gl = length(s.yzw); if (gl > 1e-6) { let nn = s.yzw / gl; let c = u.r - s.x; p += nn * c; push += c; N[i] = vec4f(nn, 0.0); } }
+  P3[i] = vec4f(p, push);
+}` },
+    vraw: { b:[['X2','r','v4'],['P2','r','v4'],['V2','r','v4'],['V3','w','v4'],['ss','w','au']], code:`
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  let pp = P2[i]; if (pp.w < 0.0) { V3[i] = V2[i]; return; }
+  V3[i] = vec4f((pp.xyz - X2[i].xyz) / u.dt, V2[i].w);
+  let p = pp.xyz;
+  let a = clamp(i32(floor((dot(p, vec3f(u.e1x, u.e1y, u.e1z)) + u.ext) / u.bs)), 0, i32(u.B) - 1);
+  let b = clamp(i32(floor((dot(p, vec3f(u.e2x, u.e2y, u.e2z)) + u.ext) / u.bs)), 0, i32(u.B) - 1);
+  let ht = dot(p, vec3f(u.upx, u.upy, u.upz));
+  atomicMax(&ss[u32(a) + u32(b) * u.B], bitcast<u32>(ht + 1000.0));
+}` },
+    smooth: { b:[['X2','r','v4'],['P2','r','v4'],['V3','r','v4'],['N','r','v4'],['start','r','u'],['ss','w','au'],['X','w','v4'],['V','w','v4']], code:`
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x; if (i >= u.n) { return; }
+  let SB = u.B * u.B;
+  let pp = P2[i]; let xs = X2[i];
+  if (pp.w < 0.0) { X[i] = vec4f(pp.xyz, xs.w); V[i] = V3[i]; atomicAdd(&ss[SB + 1u], 1u); return; }
+  let h2 = u.h * u.h; let vi = V3[i]; var sv = vec3f(0.0); var sw = 0.0;
+  ${NB('pp.xyz', `let dd = pp.xyz - P2[j].xyz; let r2 = dot(dd, dd); if (r2 < h2) { let wt = h2 - r2; sv += wt * V3[j].xyz; sw += wt; }`)}
+  var v = vi.xyz;
+  let p = pp.xyz;
+  let ba = clamp(i32(floor((dot(p, vec3f(u.e1x, u.e1y, u.e1z)) + u.ext) / u.bs)), 0, i32(u.B) - 1);
+  let bb = clamp(i32(floor((dot(p, vec3f(u.e2x, u.e2y, u.e2z)) + u.ext) / u.bs)), 0, i32(u.B) - 1);
+  let ht = dot(p, vec3f(u.upx, u.upy, u.upz));
+  let surf = bitcast<f32>(atomicLoad(&ss[u32(ba) + u32(bb) * u.B])) - 1000.0;
+  let D = max(surf - ht, 0.0) + 0.5 * u.d;
+  if (sw > 0.0) {
+    let dv = sv / sw - v;
+    var add = dv * u.cv; let rem = dv - add; let rm = length(rem);
+    let maxRed = u.base * (u.tauY / (u.rho * u.gmag * D) + u.fr);
+    if (rm > 0.0) { var f = 1.0; if (rm > maxRed) { f = maxRed / rm; } add += rem * f; }
+    v += add;
+  }
+  let push = pp.w;
+  if (push > 0.0) {
+    let n = N[i].xyz;
+    var vn = dot(v, n); if (vn > 0.5 * push / u.dt) { vn = 0.5 * push / u.dt; }
+    let t = v - vn * n; let tm = length(t);
+    let red = u.mw * push / u.dt + u.base * (u.tw / (u.rho * u.gmag * D) + u.mw);
+    var f = 0.0; if (tm > red) { f = 1.0 - red / tm; }
+    v = vn * n + t * f;
+  }
+  var pos = p; var state = 0.0;
+  if (pos.z > u.zExit || pos.x < u.ox || pos.x > u.xmax || pos.y < u.oy || pos.y > u.ymax || pos.z < u.oz || pos.x != pos.x) {
+    let X0 = select(pos.x, 0.0, pos.x != pos.x); let Y0 = select(pos.y, 0.0, pos.y != pos.y); let Z0 = select(pos.z, u.zExit, pos.z != pos.z);
+    let vx = v.x - u.w * Y0; let vy = v.y + u.w * X0;
+    let x1 = u.cT * X0 - u.sT * Y0; let y1 = u.sT * X0 + u.cT * Y0;
+    pos = vec3f(x1, u.cTi * y1 + u.sTi * Z0, -u.sTi * y1 + u.cTi * Z0);
+    let vx1 = u.cT * vx - u.sT * vy; let vy1 = u.sT * vx + u.cT * vy;
+    v = vec3f(vx1, u.cTi * vy1 + u.sTi * v.z, -u.sTi * vy1 + u.cTi * v.z);
+    if (v.x != v.x || v.y != v.y || v.z != v.z) { v = vec3f(0.0); }
+    state = 1.0;
+    atomicAdd(&ss[SB + 1u], 1u);
+  } else {
+    atomicAdd(&ss[SB], 1u);
+    atomicMax(&ss[SB + 2u], bitcast<u32>(length(v)));
+  }
+  X[i] = vec4f(pos, state); V[i] = vec4f(v, vi.w);
+}` },
+  };
+
+  device.pushErrorScope('validation');
+  const bgl0 = device.createBindGroupLayout({ entries:[{ binding:0, visibility:GPUShaderStage.COMPUTE, buffer:{ type:'uniform', hasDynamicOffset:true, minBindingSize:USIZE } }] });
+  const pipes = {};
+  for (const [name, k] of Object.entries(K)){
+    const decl = k.b.map(([v,m,t],i) => `@group(1) @binding(${i}) var<storage, ${m==='r'?'read':'read_write'}> ${v}: ${T[t]};`).join('\n');
+    const mod = device.createShaderModule({ code: HEAD + decl + '\n' + k.code });
+    const ci = await mod.getCompilationInfo();
+    const errs = ci.messages.filter(m => m.type === 'error');
+    if (errs.length){ const t = errs.map(e => e.lineNum + ':' + e.message).join('\n'); console.error('[drum-flow-sim] WGSL ' + name, t); throw new Error('shader "' + name + '" did not compile on this GPU: ' + errs[0].message); }
+    const l1 = device.createBindGroupLayout({ entries: k.b.map(([,m],i) => ({ binding:i, visibility:GPUShaderStage.COMPUTE, buffer:{ type: m==='r' ? 'read-only-storage' : 'storage' } })) });
+    pipes[name] = { l1, names: k.b.map(b => b[0]), wg: k.wg,
+      p: device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts:[bgl0, l1] }), compute:{ module:mod, entryPoint:'main' } }) };
+  }
+  const perr = await device.popErrorScope();
+  if (perr){ console.error('[drum-flow-sim] WebGPU pipeline error', perr.message); throw new Error('pipeline setup failed: ' + perr.message); }
+
+  const ubuf = device.createBuffer({ size: USTRIDE*MAXSUB, usage: SU.UNIFORM | SU.COPY_DST });
+  const ubg = device.createBindGroup({ layout: bgl0, entries:[{ binding:0, resource:{ buffer:ubuf, size:USIZE } }] });
+  const uab = new ArrayBuffer(USTRIDE*MAXSUB), uf32 = new Float32Array(uab), uu32 = new Uint32Array(uab);
+  let lost = false;
+  device.lost.then(() => { lost = true; });
+
+  let M = null, B = {}, bgs = {}, last = null, busy = false;
+  const S = { n:0, w:0, theta:0, time:0, vmax:0.5, inDrum:0, spilled:0, ratio:0, nsub:0, ms:0, msPerSub:2 };
+
+  function buf(size, extra){ return device.createBuffer({ size: Math.max(16, Math.ceil(size/4)*4), usage: SU.STORAGE | SU.COPY_DST | SU.COPY_SRC | (extra||0) }); }
+  function destroy(){ for (const k in B) B[k].destroy(); B = {}; bgs = {}; }
+
+  // m = 'filled' message with the gpu payload from the worker
+  function load(m){
+    destroy();
+    const g = m.gpu, n = m.n;
+    M = Object.assign({}, g, { n, d:m.d, r:0.5*m.d });
+    const C = g.cnx*g.cny*g.cnz;
+    const ext = Math.max(g.nx, g.ny, g.nz)*g.vox, bs = 1.5*m.d, BB = Math.min(1024, Math.ceil(2*ext/bs)+1);
+    Object.assign(M, { C, ext, bs, B:BB, hstep: m.d*m.d*m.d/(g.pcs*g.pcs), xmax: g.ox+(g.nx-1)*g.vox, ymax: g.oy+(g.ny-1)*g.vox });
+    for (const k of ['X','V','P','X2','V2','P2','P3','V3','N']) B[k] = buf(n*16);
+    B.info = buf(n*8); B.lam = buf(n*4);
+    B.cnt = buf((C+1)*4); B.start = buf((C+2)*4);
+    B.ss = buf((BB*BB+4)*4); B.H = buf(g.pn*g.pn*4);
+    B.phi = buf(g.phi.byteLength);
+    device.queue.writeBuffer(B.phi, 0, g.phi);
+    const X = new Float32Array(n*4), V = new Float32Array(n*4);
+    for (let i=0;i<n;i++){ X[i*4]=g.x[i*3]; X[i*4+1]=g.x[i*3+1]; X[i*4+2]=g.x[i*3+2]; X[i*4+3]=0; V[i*4+3]=g.tr[i]; }
+    if (n){ device.queue.writeBuffer(B.X, 0, X); device.queue.writeBuffer(B.V, 0, V); }
+    B.stX = device.createBuffer({ size: Math.max(16,n*16), usage: SU.MAP_READ | SU.COPY_DST });
+    B.stV = device.createBuffer({ size: Math.max(16,n*16), usage: SU.MAP_READ | SU.COPY_DST });
+    B.stS = device.createBuffer({ size: 16, usage: SU.MAP_READ | SU.COPY_DST });
+    for (const [name, pp] of Object.entries(pipes))
+      bgs[name] = device.createBindGroup({ layout: pp.l1, entries: pp.names.map((nm,i) => ({ binding:i, resource:{ buffer: B[nm] } })) });
+    Object.assign(S, { n, w:0, theta:0, time:0, vmax:0.5, inDrum:n, spilled:0, ratio:0, nsub:0, ms:0 });
+    last = { X, V };
+  }
+
+  function packU(s, P, dt, alpha){
+    const o = s*USTRIDE/4;
+    const set = (k, v) => { const [i,t] = UI[k]; if (t==='u32') uu32[o+i] = v>>>0; else uf32[o+i] = v; };
+    const rho = Math.max(+P.rho||1, 1), d = M.d, r = M.r, h = M.h;
+    const nu = P.plastic ? P.mu/rho : 0;
+    const ct = Math.cos(P.tilt), st = Math.sin(P.tilt), sT = Math.sin(S.theta), cT = Math.cos(S.theta);
+    const gx = -G0*ct*sT, gy = -G0*ct*cT, gz = -G0*st;
+    const ux=-gx/G0, uy=-gy/G0, uz=-gz/G0;
+    let e1x, e1y, e1z; if (Math.abs(ux)<0.9){ e1x=0; e1y=uz; e1z=-uy; } else { e1x=-uz; e1y=0; e1z=ux; }
+    const l = Math.hypot(e1x,e1y,e1z); e1x/=l; e1y/=l; e1z/=l;
+    const tanR = Math.tan(Math.max(0, Math.min(70, +P.repose||0))*PI/180)*M.pcs/M.hstep;
+    const v = { n:M.n, C:M.C, cnx:M.cnx, cny:M.cny, cnz:M.cnz, gnx:M.nx, gny:M.ny, gnz:M.nz, ox:M.ox, oy:M.oy, oz:M.oz, vox:M.vox,
+      dt, h, d, r, K6:M.K6, KS:M.KS, inv0:1/M.rho0, eps:M.eps,
+      coh: P.cohesion ? P.coh : 0, cv: Math.min(1, 0.01 + 1 - Math.exp(-dt*10*nu/(d*d))), base: G0*dt, tauY: P.plastic ? P.tau : 0,
+      fr: P.friction ? P.fric : 0, rho, mw: P.wallFric ? P.wall : 0, tw: (P.wallFric && P.plastic) ? 0.5*P.tau : 0,
+      gx, gy, gz, w:S.w, alpha, rf: P.rotFrame ? 1 : 0, zExit:M.zExit, vcap: Math.min(8, 0.9*r/dt),
+      sT, cT, sTi:st, cTi:ct, y0:M.y0, pox:M.pox, poz:M.poz, pcs:M.pcs, pn:M.pn, B:M.B, bs:M.bs, ext:M.ext,
+      e1x, e1y, e1z, e2x: uy*e1z-uz*e1y, e2y: uz*e1x-ux*e1z, e2z: ux*e1y-uy*e1x, upx:ux, upy:uy, upz:uz,
+      tanR, gmag:G0, hstep:M.hstep, seed:(Math.random()*1e9)|0, xmax:M.xmax, ymax:M.ymax, pad0:0 };
+    for (const k in v) set(k, v[k]);
+  }
+
+  function dispatch(pass, name, s){
+    const pp = pipes[name];
+    pass.setPipeline(pp.p); pass.setBindGroup(0, ubg, [s*USTRIDE]); pass.setBindGroup(1, bgs[name]);
+    pass.dispatchWorkgroups(pp.wg || Math.ceil(M.n/64));
+  }
+
+  async function step(realDt, P){
+    if (busy || !M || lost) return null;
+    busy = true;
+    const t0 = performance.now();
+    const target = Math.min(realDt, 0.05)*P.timeScale;
+    let advanced = 0, nsub = 0;
+    if (target > 0 && M.n > 0){
+      const vRef = Math.max(1.5, 1.2*Math.abs(P.rpm)*2*PI/60*M.rmax + 1.0);
+      const dtMax = Math.min(0.8*M.r/vRef, 1/60);
+      // keep each GPU batch near 35 ms so the view stays smooth; throughput is about the same
+      const budget = Math.max(1, Math.floor(35/Math.max(S.msPerSub, 0.05)));
+      nsub = Math.max(1, Math.min(P.maxSub|0 || 1, MAXSUB, budget, Math.ceil(target/dtMax)));
+      const dt = Math.min(target/nsub, dtMax);
+      const its = Math.max(1, P.iters|0);
+      for (let s=0; s<nsub; s++){
+        const wT = P.rpm*2*PI/60*P.dir, aMax = (P.ramp||10)*2*PI/60*dt;
+        let dw = wT - S.w; if (dw>aMax) dw=aMax; else if (dw<-aMax) dw=-aMax;
+        S.w += dw; S.theta += S.w*dt;
+        packU(s, P, dt, dw/dt);
+      }
+      device.queue.writeBuffer(ubuf, 0, uab, 0, nsub*USTRIDE);
+      const enc = device.createCommandEncoder();
+      const nb = M.n*16;
+      for (let s=0; s<nsub; s++){
+        enc.clearBuffer(B.cnt);
+        let pass = enc.beginComputePass();
+        dispatch(pass, 'predict', s); dispatch(pass, 'scan', s); dispatch(pass, 'scatter', s);
+        dispatch(pass, 'lambda', s); dispatch(pass, 'delta', s);
+        pass.end();
+        for (let it=1; it<its; it++){
+          enc.copyBufferToBuffer(B.P3, 0, B.P2, 0, nb);
+          pass = enc.beginComputePass(); dispatch(pass, 'lambda', s); dispatch(pass, 'delta', s); pass.end();
+        }
+        enc.copyBufferToBuffer(B.P3, 0, B.P2, 0, nb);
+        enc.clearBuffer(B.ss);
+        pass = enc.beginComputePass(); dispatch(pass, 'vraw', s); dispatch(pass, 'smooth', s); pass.end();
+      }
+      enc.copyBufferToBuffer(B.X, 0, B.stX, 0, nb);
+      enc.copyBufferToBuffer(B.V, 0, B.stV, 0, nb);
+      enc.copyBufferToBuffer(B.ss, M.B*M.B*4, B.stS, 0, 16);
+      device.queue.submit([enc.finish()]);
+      try {
+        await Promise.all([B.stX.mapAsync(GPUMapMode.READ), B.stV.mapAsync(GPUMapMode.READ), B.stS.mapAsync(GPUMapMode.READ)]);
+      } catch(e){ busy = false; lost = true; return null; }
+      const X = new Float32Array(B.stX.getMappedRange().slice(0)), V = new Float32Array(B.stV.getMappedRange().slice(0));
+      const st = new Uint32Array(B.stS.getMappedRange().slice(0));
+      B.stX.unmap(); B.stV.unmap(); B.stS.unmap();
+      last = { X, V };
+      S.vmax = new Float32Array(new Uint32Array([st[2]]).buffer)[0] || 0.25;
+      advanced = nsub*dt;
+      S.time += advanced;
+    } else if (target > 0){
+      // empty drum: just keep the drive turning
+      const wT = P.rpm*2*PI/60*P.dir, aMax = (P.ramp||10)*2*PI/60*target;
+      let dw = wT - S.w; if (dw>aMax) dw=aMax; else if (dw<-aMax) dw=-aMax;
+      S.w += dw; S.theta += S.w*target; S.time += target; advanced = target;
+    }
+    S.ratio = realDt > 0 ? advanced/realDt : 0; S.nsub = nsub; S.ms = performance.now()-t0;
+    if (nsub > 0) S.msPerSub = 0.8*S.msPerSub + 0.2*(S.ms/nsub);
+    busy = false;
+    return frame(P.colorMode);
+  }
+
+  // build render arrays (drum-local + world spill) from the last readback
+  function frame(mode){
+    const X = last ? last.X : new Float32Array(0), V = last ? last.V : new Float32Array(0), n = M ? M.n : 0, w = S.w;
+    let ni = 0, ns = 0;
+    for (let i=0;i<n;i++) if (X[i*4+3] === 0) ni++; else ns++;
+    const pos = new Float32Array(ni*3), val = new Float32Array(ni), spos = new Float32Array(ns*3), sval = new Float32Array(ns);
+    let a = 0, b = 0;
+    for (let i=0;i<n;i++){
+      const k=i*4, x=X[k], y=X[k+1], z=X[k+2];
+      if (X[k+3] === 0){
+        pos[a*3]=x; pos[a*3+1]=y; pos[a*3+2]=z;
+        if (mode===1){ const vx=V[k]-w*y, vy=V[k+1]+w*x, vz=V[k+2]; val[a]=Math.sqrt(vx*vx+vy*vy+vz*vz)/1.5; }
+        else if (mode===2) val[a]=V[k+3];
+        a++;
+      } else {
+        spos[b*3]=x; spos[b*3+1]=y; spos[b*3+2]=z;
+        if (mode===1) sval[b]=Math.hypot(V[k],V[k+1],V[k+2])/1.5; else if (mode===2) sval[b]=V[k+3];
+        b++;
+      }
+    }
+    return { type:'frame', theta:S.theta, n:ni, ns, pos, val, spos, sval, rpm:Math.abs(S.w)*60/(2*PI), wdir:Math.sign(S.w),
+      time:S.time, nsub:S.nsub, ms:S.ms, ratio:S.ratio };
+  }
+
+  return { name, load, step, frame, get lost(){ return lost; }, get busy(){ return busy; } };
+}
+</script>
+<script>
 (function(){
 'use strict';
 // ---- environment + links (APP_RULES §2) ----
@@ -873,18 +1275,22 @@ function concreteProps(slumpIn){
            fric: +(0.06 + 0.34*k).toFixed(2), wall:0.35, coh:0.35, repose: Math.round(5 + 32*k), grain:0 };
 }
 function presetProps(key, slump){ const m=MATERIALS[key]; if (m.slump) return concreteProps(slump); const {rho,mu,tau,fric,wall,coh,repose,grain}=m; return {rho,mu,tau,fric,wall,coh,repose,grain}; }
-const QUALITY = {
-  draft:  { particles:2500,  iters:2, substeps:3,  voxel:25 },
-  normal: { particles:6000,  iters:3, substeps:4,  voxel:18 },
-  fine:   { particles:15000, iters:4, substeps:8,  voxel:13 },
+const QUALITIES = {
+  cpu: { draft:  { particles:2500,   iters:2, substeps:3,  voxel:25 },
+         normal: { particles:6000,   iters:3, substeps:4,  voxel:18 },
+         fine:   { particles:15000,  iters:4, substeps:8,  voxel:13 } },
+  gpu: { draft:  { particles:10000,  iters:2, substeps:32, voxel:20 },
+         normal: { particles:25000,  iters:2, substeps:32, voxel:16 },
+         fine:   { particles:80000,  iters:3, substeps:32, voxel:12 } },
 };
+let QUALITY = QUALITIES.cpu;
 
 /* ---------------- inputs (persisted as a convenience only) ---------------- */
 const LSK = 'qbw.drum-flow-sim.inputs.v1';
 const coarse = matchMedia('(pointer:coarse)').matches || (navigator.hardwareConcurrency||8) <= 4;
 const DEF = { tilt:16, load:0.75, mat:'concrete', slump:5, rpm:4, dir:1, speed:1, color:0, cut:true, opac:1,
   quality: coarse ? 'draft' : 'normal', rotFrame:true, plastic:true, friction:true, cohesion:true, wallFric:true,
-  units:'auto', axis:'auto', flip:false, matProps:null };
+  units:'auto', axis:'auto', flip:false, matProps:null, engine:'gpu' };
 Object.assign(DEF, QUALITY[DEF.quality]);
 let st = Object.assign({}, DEF);
 try { const s = JSON.parse(localStorage.getItem(LSK)); if (s && typeof s === 'object') Object.assign(st, s); } catch(e){}
@@ -1130,6 +1536,7 @@ function simParams(){
     friction: st.friction, cohesion: st.cohesion, wallFric: st.wallFric, timeScale: st.speed, colorMode: +st.color };
 }
 function pushParams(){ if (rt.sim) rt.sim.post({ type:'params', p: simParams() }); saveInputs(); if (!rt.running) poke(); }
+const useGpu = () => !!(rt.gpu && !rt.gpu.lost && st.engine === 'gpu');
 function particleSpacing(){
   const load = st.load*YD3, grain = (+st.matProps.grain||0)/1000;
   let d = Math.cbrt(Math.max(load,1e-6)/st.particles);
@@ -1144,16 +1551,27 @@ function doFill(){
   if (!rt.regionOk) return;
   rt.fillId++; rt.filled=false;
   overlay('Filling…');
-  rt.sim.post({ type:'fill', fillId: rt.fillId, load: st.load*YD3, d: particleSpacing(), params: simParams() });
+  rt.engineNow = useGpu() ? 'gpu' : 'cpu';
+  rt.sim.post({ type:'fill', fillId: rt.fillId, load: st.load*YD3, d: particleSpacing(), params: simParams(), gpu: rt.engineNow === 'gpu' });
 }
 function poke(){ // refresh one frame without advancing
   if (!rt.filled || rt.awaiting) return;
+  if (rt.engineNow === 'gpu'){ if (!rt.gpu.busy) onSim(Object.assign(rt.gpu.frame(+st.color), { fillId: rt.fillId })); return; }
   rt.awaiting = true; rt.sim.post({ type:'step', fillId: rt.fillId, dt: 0 });
 }
 function requestStep(){
   if (!rt.filled || rt.awaiting || !rt.running) return;
   const t = performance.now(); const dt = rt.lastReq ? (t-rt.lastReq)/1000 : 1/60; rt.lastReq = t;
-  rt.awaiting = true; rt.sim.post({ type:'step', fillId: rt.fillId, dt: Math.min(dt, 0.05) });
+  rt.awaiting = true;
+  if (rt.engineNow === 'gpu'){
+    const id = rt.fillId;
+    rt.gpu.step(Math.min(dt, 0.05), simParams()).then(f => {
+      if (!f){ rt.awaiting = false; if (rt.gpu.lost){ overlay('The GPU device was lost. Switching to the CPU engine.', true); st.engine='cpu'; applyEngine(); } return; }
+      onSim(Object.assign(f, { fillId: id }));
+    }, e => { rt.awaiting = false; console.error('[drum-flow-sim] gpu step', e); });
+    return;
+  }
+  rt.sim.post({ type:'step', fillId: rt.fillId, dt: Math.min(dt, 0.05) });
 }
 function onSim(m){
   switch (m.type){
@@ -1166,6 +1584,10 @@ function onSim(m){
     case 'capacity': rt.capacity = m.capacity; updateRegionInfo(); break;
     case 'filled':
       if (m.fillId !== rt.fillId) return;
+      if (m.gpu){
+        try { rt.gpu.load(m); }
+        catch(e){ console.error('[drum-flow-sim] gpu load', e); overlay('GPU setup failed. Using the CPU engine.', true); st.engine='cpu'; applyEngine(); return; }
+      }
       rt.filled = true; rt.d = m.d; rt.n0 = m.n; rt.ground = m.ground; rt.capacity = m.capacityVox;
       pUniforms.uSize.value = m.d*1.05;
       makeGround(m.ground, m.pileZ, m.pileSize);
@@ -1173,6 +1595,8 @@ function onSim(m){
       $('partHint').textContent = `${m.n.toLocaleString()} particles at ${fmt(m.d*1000,0)} mm spacing` + (m.n < m.want ? ` (drum full: ${m.want.toLocaleString()} requested)` : '');
       overlay(m.n === 0 && st.load > 0 ? 'Nothing fits in the selected interior.' : '');
       rt.lastReq = 0;
+      if (m.gpu){ rt.awaiting = false; onSim(Object.assign(rt.gpu.frame(+st.color), { fillId: rt.fillId })); }
+      if (rt.running) requestStep();
       break;
     case 'frame':
       rt.awaiting = false;
@@ -1203,7 +1627,24 @@ function startSim(){
     rt.sim = { post:(m)=>setTimeout(()=>port.onmessage({data:m}),0) }; rt.mode = 'main thread (slower)';
     if (rt.geomTris) sendGeom();
   }
-  $('engineInfo').textContent = 'Physics runs on: ' + rt.mode + '.';
+  showEngineInfo();
+}
+function showEngineInfo(){
+  const g = useGpu();
+  $('engineInfo').textContent = g ? `Physics runs on the GPU (WebGPU: ${rt.gpu.name}). Grid setup runs in a CPU ${rt.mode}.`
+    : `Physics runs on the CPU: ${rt.mode}.` + (rt.gpu ? '' : ` GPU engine unavailable: ${rt.gpuErr || 'WebGPU not supported'}.`);
+  document.querySelectorAll('[data-engine]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.engine === (g ? 'gpu' : 'cpu')); });
+  const gb = document.querySelector('[data-engine="gpu"]'); if (gb) gb.title = rt.gpu ? '' : 'GPU engine unavailable: ' + (rt.gpuErr || '');
+}
+// switch preset tables + rebuild for the chosen engine
+function applyEngine(rebuild){
+  const g = useGpu();
+  QUALITY = QUALITIES[g ? 'gpu' : 'cpu'];
+  const q = QUALITY[st.quality], voxChanged = !!(q && q.voxel !== st.voxel);
+  if (q){ Object.assign(st, q); setPart(st.particles); setIt(st.iters); setSub(st.substeps); setVox(st.voxel); }
+  markQ(); showEngineInfo(); saveInputs();
+  if (rebuild === false) return;
+  if (voxChanged && rt.geomTris) sendGeom(); else requestFill(0);
 }
 
 function makeGround(y, z, size){
@@ -1217,14 +1658,20 @@ function makeGround(y, z, size){
 /* ---------------- HUD + info ---------------- */
 let hudT = 0;
 function updateHud(m){
-  const t = performance.now(); if (t - hudT < 200 && rt.running) return; hudT = t;
+  const t = performance.now();
+  if (rt.running){
+    if (rt.rWall && m.time >= rt.rSim){ const r = (m.time - rt.rSim)/((t - rt.rWall)/1000); if (t - rt.rWall > 400){ rt.speedRatio = rt.speedRatio ? 0.6*rt.speedRatio + 0.4*r : r; rt.rWall = t; rt.rSim = m.time; } }
+    else { rt.rWall = t; rt.rSim = m.time; }
+  } else { rt.rWall = 0; rt.speedRatio = 0; }
+  if (t - hudT < 200 && rt.running) return; hudT = t;
   const pv = rt.d*rt.d*rt.d/YD3;
   $('hRpm').textContent = fmt(m.rpm,1);
   $('hDir').textContent = m.rpm < 0.05 ? '' : (m.wdir > 0 ? 'CW' : 'CCW');
   $('hIn').textContent = fmt(m.n*pv, 2);
   $('hOut').textContent = fmt(m.ns*pv, 2);
   $('hTime').textContent = fmt(m.time, 1);
-  $('hRate').textContent = rt.running && m.ratio ? `· ${fmt(m.ratio*1,2)}× real` : '';
+  $('hRate').textContent = rt.running && rt.speedRatio ? `· ${fmt(rt.speedRatio,1)}× real` : '';
+  if (rt.running) $('perfInfo').textContent = `${m.nsub} substeps per frame · ${fmt(m.ms,0)} ms of physics per frame`;
 }
 function updateRegionInfo(){
   if (!rt.regionOk) return;
@@ -1262,6 +1709,9 @@ const setTilt = pair('tiltR','tiltN','tilt', v => { tiltGroup.rotation.x = -v*DE
 const setSlump = pair('slumpR','slumpN','slump', () => { st.matProps = presetProps(st.mat, st.slump); showMatProps(); pushParams(); requestFill(400); }, 2);
 const setLoad = pair('loadR','loadN','load', () => { updateRegionInfo(); saveInputs(); requestFill(350); }, 2);
 const setRpm = pair('rpmR','rpmN','rpm', () => pushParams(), 1);
+document.querySelectorAll('[data-engine]').forEach(b => b.addEventListener('click', () => {
+  if (b.dataset.engine === 'gpu' && !rt.gpu){ $('detailCard').open = true; overlay('GPU engine unavailable: ' + (rt.gpuErr || 'WebGPU not supported') + '.', true); setTimeout(() => overlay(''), 6000); return; }
+  if (st.engine === b.dataset.engine) return; st.engine = b.dataset.engine; applyEngine(); }));
 const setPart = pair('partR','partN','particles', () => { markCustomQ(); saveInputs(); requestFill(500); });
 const setIt = pair('itR','itN','iters', () => { markCustomQ(); pushParams(); });
 const setSub = pair('subR','subN','substeps', () => { markCustomQ(); pushParams(); });
@@ -1360,7 +1810,12 @@ function loop(){
 }
 applyCam(); resize();
 startSim();
-loadModel(builtInTris(), 'Drum_Analysis.STL (built-in)');
+(async () => {
+  overlay('Starting…');
+  try { rt.gpu = await createGpuSim(); } catch(e){ console.warn('[drum-flow-sim] WebGPU unavailable:', e); rt.gpu = null; rt.gpuErr = (e && e.message) || String(e); }
+  applyEngine(false);
+  loadModel(builtInTris(), 'Drum_Analysis.STL (built-in)');
+})();
 requestAnimationFrame(loop);
 })();
 </script>
